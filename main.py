@@ -9,6 +9,7 @@
     13주차의 첫 번째 일입니다. 고치기 전에 「명세」부터 복원하세요.
 """
 import csv
+from decimal import Decimal, DecimalException, ROUND_HALF_UP
 
 import config
 
@@ -46,8 +47,16 @@ def 정제(행들, 설정):
             continue
 
         try:
-            값 = int(원값)
-        except ValueError:
+            수치텍스트 = 원값.strip()
+            if 수치텍스트.endswith("시간"):
+                분값 = Decimal(수치텍스트[:-2].strip()) * 60
+                값 = int(분값.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            elif 수치텍스트.endswith("분"):
+                분값 = Decimal(수치텍스트[:-1].strip())
+                값 = int(분값.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            else:
+                값 = int(수치텍스트)
+        except (ValueError, DecimalException):
             버림["숫자가 아님"] += 1
             continue
 
