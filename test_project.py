@@ -1,4 +1,10 @@
 import unittest
+import contextlib
+import csv
+import io
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 import config
 import main
@@ -28,21 +34,6 @@ class 정제경계값테스트(unittest.TestCase):
             버림,
             {"수치가 비어 있음": 0, "숫자가 아님": 0, "범위 밖": 1},
         )
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-import contextlib
-import csv
-import io
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
-
-import main
-
 
 class ReadCsvTests(unittest.TestCase):
     def test_reads_csv_rows(self):
@@ -86,15 +77,6 @@ class ReadCsvTests(unittest.TestCase):
                     rows = main.읽기(path)
 
             self.assertEqual(rows, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-import unittest
-
-import main
-
 
 class WorkoutTimeNormalizationTests(unittest.TestCase):
     def setUp(self):
@@ -177,6 +159,109 @@ class WorkoutTimeNormalizationTests(unittest.TestCase):
             },
         )
 
+class SearchTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = {"단위": "분"}
+        self.records = [
+            ("2026-01-01", "걷기", 30),
+            ("2026-01-02", "걷기", 45),
+            ("2026-01-03", "걷기_실내", 200),
+            ("2026-01-04", "달리기", 100),
+        ]
+
+    def search(self, query):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            main.찾기하고_출력하기(self.records, self.settings, query)
+        return output.getvalue()
+
+    def test_search_displays_sum_count_and_maximum(self):
+        output = self.search("걷기")
+
+        self.assertIn("합계: 75 분", output)
+        self.assertIn("건수: 2 건", output)
+        self.assertIn("최댓값: 45 분", output)
+
+    def test_search_displays_message_when_no_results(self):
+        self.assertEqual(self.search("수영"), "검색 결과가 없습니다\n")
+
+    def test_search_does_not_match_partial_names(self):
+        self.assertEqual(self.search("걷"), "검색 결과가 없습니다\n")
+
+    def test_search_strips_leading_and_trailing_whitespace(self):
+        output = self.search("  걷기  ")
+
+        self.assertIn("종목: 걷기", output)
+        self.assertIn("합계: 75 분", output)
+        self.assertIn("건수: 2 건", output)
+        self.assertIn("최댓값: 45 분", output)
+
+class TestCsvExport(unittest.TestCase):
+    def setUp(self):
+        self.settings = {"이름": "운동기록", "분류열": "종목", "단위": "분"}
+        self.records = [
+            ("2026-01-01", "걷기", 30),
+            ("2026-01-02", "걷기", 45),
+            ("2026-01-03", "걷기_실내", 200),
+            ("2026-01-04", "달리기", 100),
+        ]
+
+    def test_saves_aggregate_results_as_utf8_csv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "분석결과.csv"
+            main.분류별_CSV_저장(self.records, self.settings, path)
+
+            with path.open(encoding="utf-8", newline="") as 파일:
+                reader = csv.DictReader(파일)
+                self.assertEqual(
+                    reader.fieldnames, ["종목", "합계", "건수", "최댓값"]
+                )
+                self.assertEqual(
+                    list(reader),
+                    [
+                        {
+                            "종목": "걷기_실내",
+                            "합계": "200",
+                            "건수": "1",
+                            "최댓값": "200",
+                        },
+                        {
+                            "종목": "달리기",
+                            "합계": "100",
+                            "건수": "1",
+                            "최댓값": "100",
+                        },
+                        {
+                            "종목": "걷기",
+                            "합계": "75",
+                            "건수": "2",
+                            "최댓값": "45",
+                        },
+                    ],
+                )
+
+    def test_uses_domain_name_for_default_path(self):
+        settings = {"이름": "수면기록", "분류열": "구분"}
+        with patch("builtins.open") as mocked_open:
+            main.분류별_CSV_저장([], settings)
+
+        self.assertEqual(
+            mocked_open.call_args[0][0], "수면기록_분석결과.csv"
+        )
+
+    def test_reports_save_failure_and_uses_default_path(self):
+        output = io.StringIO()
+        with patch(
+            "builtins.open", side_effect=OSError("저장할 수 없음")
+        ) as mocked_open:
+            with contextlib.redirect_stdout(output):
+                main.분류별_CSV_저장(self.records, self.settings)
+
+        self.assertEqual(
+            mocked_open.call_args[0][0], "운동기록_분석결과.csv"
+        )
+        self.assertIn("CSV 파일을 저장할 수 없습니다", output.getvalue())
+        self.assertIn("운동기록_분석결과.csv", output.getvalue())
 
 if __name__ == "__main__":
     unittest.main()
